@@ -1,0 +1,8 @@
+cbuild-pack:
+  resolved-packs:
+    - resolved-pack: ARM::CMSIS@6.3.0
+      selected-by-pack:
+        - ARM::CMSIS
+    - resolved-pack: Microchip::SAME54_DFP@3.12.283
+      selected-by-pack:
+        - Microchip::SAME54_DFP@3.12.283

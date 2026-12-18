@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TFLM on a Microcontroller: from training to Invoke()</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{--bg:#0f1419;--card:#18202a;--line:#2b3744;--tx:#d7e0ea;--mut:#8a9bb0;--acc:#4fc3f7;--ok:#7bd88f;--warn:#ffb454;--bad:#ff6b6b;--flash:#b48ead;--ram:#88c0d0}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 system-ui,Segoe UI,sans-serif}
+  header{padding:28px 6vw 10px}
+  h1{margin:0 0 6px;font-size:26px} h2{margin:0 0 10px;font-size:20px;color:var(--acc)}
+  .sub{color:var(--mut);max-width:900px}
+  main{padding:0 6vw 60px;max-width:1200px}
+  section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin:22px 0}
+  code,pre{font-family:Consolas,Menlo,monospace;font-size:13px}
+  pre{background:#0b0f14;border:1px solid var(--line);border-radius:6px;padding:10px 12px;overflow:auto;margin:10px 0}
+  .flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+  .step{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:#0b0f14;cursor:pointer;font-size:13px}
+  .step:hover{border-color:var(--acc)} .arrow{color:var(--mut)}
+  .step small{display:block;color:var(--mut)}
+  .where-pc{border-left:4px solid var(--ok)} .where-mcu{border-left:4px solid var(--warn)}
+  canvas{background:#0b0f14;border:1px solid var(--line);border-radius:6px;max-width:100%}
+  .row{display:flex;gap:22px;flex-wrap:wrap} .col{flex:1;min-width:300px}
+  .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;margin-right:6px}
+  .t-pc{background:#1f3a2a;color:var(--ok)} .t-mcu{background:#3d3020;color:var(--warn)}
+  .hex span.m{background:#335;color:#9cf} .hex span.h{background:#3d3020;color:#ffb454}
+  table{border-collapse:collapse;width:100%;font-size:13px} td,th{border-bottom:1px solid var(--line);padding:4px 8px;text-align:right}
+  th{color:var(--mut);font-weight:600} td:first-child,th:first-child{text-align:left}
+  input[type=range]{width:100%}
+  .mem{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .mem div{padding:6px 10px;font-size:12.5px;color:#0b0f14;display:flex;justify-content:space-between}
+  .btns button{background:#0b0f14;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;margin-right:6px}
+  .btns button.on{border-color:var(--acc);color:var(--acc)}
+  .note{color:var(--mut);font-size:13px}
+  .big{font-size:22px;font-weight:600}
+  footer{padding:0 6vw 40px;color:var(--mut);font-size:13px}
+  .legend span{display:inline-block;width:10px;height:10px;margin:0 4px 0 12px;border-radius:2px}
+</style>
+</head>
+<body>
+<header>
+  <h1>A neural network on a microcontroller, end to end</h1>
+  <div class="sub">What happens between <code>train.py</code> on a PC and the yellow LED blinking on a SAM E54 Xplained Pro that prints <code>sin(x)</code> over UART.
+  Every number on this page comes from the real project: the real weights, the real 3164-byte model, the real linker map. Open it offline in any browser.</div>
+</header>
+<main>
+
+<!-- 0. OVERVIEW -->
+<section>
+  <h2>0. The whole journey</h2>
+  <div class="flow">
+    <div class="step where-pc" data-go="s1"><span class="tag t-pc">PC</span>① Train<small>Keras, 500 epochs</small></div><span class="arrow">→</span>
+    <div class="step where-pc" data-go="s2"><span class="tag t-pc">PC</span>② Convert<small>.tflite flatbuffer</small></div><span class="arrow">→</span>
+    <div class="step where-pc" data-go="s3"><span class="tag t-pc">PC</span>③ C array<small>model_data.cc</small></div><span class="arrow">→</span>
+    <div class="step where-mcu" data-go="s4"><span class="tag t-mcu">MCU</span>④ Flash<small>const → ROM</small></div><span class="arrow">→</span>
+    <div class="step where-mcu" data-go="s5"><span class="tag t-mcu">MCU</span>⑤ Interpreter<small>GetModel, resolver, arena</small></div><span class="arrow">→</span>
+    <div class="step where-mcu" data-go="s6"><span class="tag t-mcu">MCU</span>⑥ Invoke()<small>3 × FULLY_CONNECTED</small></div>
+  </div>
+  <div class="note">The key idea: <b>the model is just data</b>. A network is a list of operations plus a block of numbers (weights). Training produces the numbers; the microcontroller only does multiply-adds with them. There is no Python, no TensorFlow, no OS and no <code>malloc</code> on the chip.</div>
+</section>
+
+<!-- 1. TRAIN -->
+<section id="s1">
+  <h2>① Training (on the PC)</h2>
+  <div class="row">
+    <div class="col">
+      <p>Goal: learn <code>y = sin(x)</code> from examples, without ever being given the formula.</p>
+      <pre>x = uniform(0, 2π, 1000 samples)      # random angles
+y = sin(x)                             # the "answers"
+
+Dense(16, relu) → Dense(16, relu) → Dense(1)
+optimizer = adam,  loss = mse,  500 epochs, batch = 64</pre>
+      <p>Training repeatedly nudges every weight so that the network's output gets closer to <code>sin(x)</code>. When it stops, the weights are frozen. <b>These frozen numbers are the "model".</b></p>
+      <p class="note">Source: <code>tflite-micro/…/hello_world/train.py</code>.</p>
+    </div>
+    <div class="col"><canvas id="cTrain" width="460" height="260"></canvas>
+      <div class="note">Dots: 1000 training samples. Line: what the trained network outputs.</div></div>
+  </div>
+  <h3 style="margin:14px 0 6px">The network is tiny</h3>
+  <canvas id="cArch" width="1000" height="260" style="width:100%"></canvas>
+  <table style="max-width:560px;margin-top:8px">
+    <tr><th>Layer</th><th>Weights</th><th>Biases</th><th>Total</th></tr>
+    <tr><td>Dense 1→16 (ReLU)</td><td>16</td><td>16</td><td>32</td></tr>
+    <tr><td>Dense 16→16 (ReLU)</td><td>256</td><td>16</td><td>272</td></tr>
+    <tr><td>Dense 16→1</td><td>16</td><td>1</td><td>17</td></tr>
+    <tr><td><b>Total</b></td><td></td><td></td><td><b>321 floats = 1284 bytes</b></td></tr>
+  </table>
+</section>
+
+<!-- 2. CONVERT -->
+<section id="s2">
+  <h2>② Conversion to <code>.tflite</code></h2>
+  <p>The TFLite converter packs the graph and weights into a <b>FlatBuffer</b>: a binary layout that can be used <i>in place</i>, with no parsing step and no copying. That property is what makes it suitable for a microcontroller.</p>
+  <div class="row">
+    <div class="col">
+      <pre>hello_world_float.tflite   3164 bytes
+ ├─ header + file id "TFL3"
+ ├─ operator table:   3 × FULLY_CONNECTED
+ ├─ tensor table:     shapes, types, buffer indexes
+ ├─ buffers:          the 321 float weights (1284 B)
+ └─ graph wiring:     which tensor feeds which op</pre>
+      <p>Why only <b>FULLY_CONNECTED</b> and no ReLU? The converter <i>fused</i> each ReLU into the op that precedes it (an "activation" field on the op). That is why <code>main.cpp</code> only needs <code>AddFullyConnected()</code>.</p>
+    </div>
+    <div class="col">
+      <b>The graph the interpreter will execute</b>
+      <pre>input  [1×1]
+   │
+   ▼ FULLY_CONNECTED  W[16×1]  b[16]  + ReLU
+ t7 [1×16]
+   │
+   ▼ FULLY_CONNECTED  W[16×16] b[16]  + ReLU
+ t8 [1×16]
+   │
+   ▼ FULLY_CONNECTED  W[1×16]  b[1]
+output [1×1]</pre>
+    </div>
+  </div>
+</section>
+
+<!-- 3. C ARRAY -->
+<section id="s3">
+  <h2>③ From file to C array</h2>
+  <p>The chip has no file system, so the file's bytes become source code. A small script turns each byte into a hex literal:</p>
+  <pre>alignas(16) extern const unsigned char g_model[] = {
+  0x1c, 0x00, 0x00, 0x00, 0x54, 0x46, 0x4c, 0x33, 0x14, 0x00, 0x20, 0x00, 0x1c, 0x00, 0x18, 0x00,
+  0x14, 0x00, 0x10, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x08, 0x00, 0x04, 0x00, 0x14, 0x00, 0x00, 0x00, ...
+};   // 3164 bytes</pre>
+  <div class="hex" style="font-family:Consolas,monospace;font-size:13px">
+    <div style="margin:6px 0">First 16 bytes, decoded:</div>
+    <span class="h">1c 00 00 00</span> = offset to the root table (0x1c = 28)&nbsp;&nbsp;
+    <span class="m">54 46 4c 33</span> = ASCII <b>"TFL3"</b> (TFLite flatbuffer file identifier)&nbsp;&nbsp;
+    <span>14 00 20 00 …</span> = vtable offsets
+  </div>
+  <p class="note" style="margin-top:10px">Three keywords matter in that declaration:<br>
+  • <code>const</code> → the linker places it in <b>Flash</b>, not RAM. 3 KB of RAM saved.<br>
+  • <code>alignas(16)</code> → TFLM reads floats straight out of the buffer; aligned data is required.<br>
+  • <code>extern</code> → gives the array external linkage in C++ so <code>main.cpp</code> can reference it.</p>
+</section>
+
+<!-- 4. FLASH / RAM -->
+<section id="s4">
+  <h2>④ Where everything lives on the SAM E54</h2>
+  <p>ATSAME54P20A: 1 MB Flash, 256 KB RAM. Numbers below are from the real AC6 link of this project (Debug build, <code>Code=51908 RO-data=15400 RW-data=4 ZI-data=20260</code>).</p>
+  <div class="row">
+    <div class="col">
+      <b>Flash (read-only, survives power-off)</b>
+      <div class="mem" style="margin-top:6px">
+        <div style="background:var(--flash)"><span>Vector table + startup</span><span>~0.5 KB</span></div>
+        <div style="background:#c9a7c4"><span>Code: your app + TFLM + kernels + libc</span><span>≈ 51.9 KB</span></div>
+        <div style="background:#e3c27a"><span><b>g_model[]</b> (the weights, 3164 B)</span><span>3.1 KB</span></div>
+        <div style="background:#d4b7cf"><span>Other read-only data (strings, tables)</span><span>≈ 12.3 KB</span></div>
+      </div>
+    </div>
+    <div class="col">
+      <b>RAM (read/write, lost at power-off)</b>
+      <div class="mem" style="margin-top:6px">
+        <div style="background:var(--ram)"><span>Globals g_x, g_y_model, g_y_true, g_done</span><span>~0.26 KB</span></div>
+        <div style="background:#e3c27a"><span><b>tensor_arena[3000]</b></span><span>3000 B</span></div>
+        <div style="background:#a3be8c"><span>Heap (unused by TFLM)</span><span>512 B</span></div>
+        <div style="background:#bf616a"><span>Stack (grows downward from top)</span><span>16 KB</span></div>
+      </div>
+      <div class="note" style="margin-top:6px">Stack and heap come from the linker script. The original 1 KB stack was too small for the interpreter plus <code>vsnprintf</code> in a Debug build, which is why I raised it to 16 KB.</div>
+    </div>
+  </div>
+  <p style="margin-top:12px"><b>Boot sequence:</b> reset → vector table in Flash → <code>Reset_Handler</code> copies initialised RW data, zeros ZI data → <code>SystemInit</code> → <code>main()</code>. No loader copies the model: the CPU reads <code>g_model</code> directly from Flash. Cortex-M Flash is memory-mapped, so a read is just a normal load instruction.</p>
+</section>
+
+<!-- 5. INTERPRETER -->
+<section id="s5">
+  <h2>⑤ What the interpreter does at startup</h2>
+  <pre>const tflite::Model* model = tflite::GetModel(g_model);            // ①
+tflite::MicroMutableOpResolver&lt;1&gt; resolver;  resolver.AddFullyConnected();  // ②
+tflite::MicroInterpreter interp(model, resolver, tensor_arena, 3000); // ③
+interp.AllocateTensors();                                          // ④</pre>
+  <div class="btns" id="btnsI"></div>
+  <div class="row" style="margin-top:10px">
+    <div class="col"><canvas id="cInterp" width="560" height="380"></canvas></div>
+    <div class="col" id="interpText" style="min-height:200px"></div>
+  </div>
+</section>
+
+<!-- 6. INVOKE -->
+<section id="s6">
+  <h2>⑥ Running an input through the layers</h2>
+  <p>This is the <b>real network with the real weights</b>, running in your browser. Drag the slider. Each bar is one neuron's output; grey bars are ReLU "dead" neurons (output 0). This is exactly what <code>Invoke()</code> computes on the chip, in float.</p>
+  <div class="row">
+    <div class="col">
+      <div>x = <span class="big" id="xv">1.57</span> rad &nbsp;<input id="xs" type="range" min="0" max="6.2832" step="0.01" value="1.5708"></div>
+      <canvas id="cLayers" width="560" height="440"></canvas>
+    </div>
+    <div class="col">
+      <div>Model output: <span class="big" id="yv"></span></div>
+      <div>True sin(x): <span class="big" id="tv" style="color:var(--ok)"></span> &nbsp; error: <span id="ev"></span></div>
+      <canvas id="cOut" width="460" height="260" style="margin-top:8px"></canvas>
+      <div class="note">Blue curve: true sine. Orange: the network over the whole range. Cursor dot follows the slider. The piecewise-linear look is real: ReLU networks draw straight segments.</div>
+      <pre id="mac" style="margin-top:10px"></pre>
+    </div>
+  </div>
+  <h3 style="margin:16px 0 6px">What one FULLY_CONNECTED kernel does</h3>
+  <pre>for (o = 0; o &lt; out_dim; o++) {
+    float acc = bias[o];
+    for (i = 0; i &lt; in_dim; i++)
+        acc += input[i] * weight[o * in_dim + i];      // multiply-accumulate
+    output[o] = max(acc, 0.0f);                         // fused ReLU
+}</pre>
+  <div class="note">Multiply-accumulates per inference: 1×16 + 16×16 + 16×1 = <b>288</b>. The Cortex-M4F does float MACs in hardware, so this takes microseconds. The firmware delays about a second between inputs only so you can watch it.</div>
+</section>
+
+<!-- 7. MEASURED -->
+<section>
+  <h2>⑦ Measured on the SAM E54 board</h2>
+  <p>Values read from the debugger Watch window (<code>g_x</code>, <code>g_y_model</code>, <code>g_y_true</code>) after one pass of 21 inputs.</p>
+  <div class="row">
+    <div class="col"><canvas id="cBoard" width="520" height="300"></canvas>
+      <div class="legend note"><span style="background:#4fc3f7"></span>true sin(x)<span style="background:#ffb454"></span>board output</div></div>
+    <div class="col"><div style="max-height:300px;overflow:auto"><table id="tBoard"></table></div>
+      <p><b>Mean absolute error 0.0125</b>, RMSE 0.0163, worst 0.039 at x = 2π. The PC run of the same model gave 0.0118 on 1000 random points: same behaviour, so the chip is computing what the PC computed.</p></div>
+  </div>
+</section>
+
+<!-- 8. HOW TO RUN -->
+<section>
+  <h2>How to reproduce</h2>
+  <pre>1. python tools/gather_tflm.py &lt;tflite-micro repo&gt; flatbuffers.tgz Project/tflm   # copy TFLM sources
+2. (optional) retrain:  python train.py --save_dir=C:\tmp\model_created
+   convert to array :  python tools/tflite_to_array.py model.tflite Project/model_data.cc
+3. cbuild hello_world_tflm.csolution.yml --context .Debug+ATSAME54P20A --update-rte
+4. Flash with pyOCD / VS Code "CMSIS Load".
+5. Open the Xplained Pro virtual COM port, 115200 8N1, <b>enable DTR</b>.</pre>
+  <p class="note">LED on PC18: 3 blinks = firmware running, 2 more = model loaded and tensors allocated, then one toggle per inference. Fast blinking = <code>AllocateTensors()</code> failed.</p>
+</section>
+</main>
+<footer>Generated for the hello_world_tflm project. Weights embedded below are from <code>hello_world_float.tflite</code>. TensorFlow Lite Micro is Apache-2.0.</footer>
+
+<script>
+const W = {"W1": [[-0.12180936336517334], [-0.3929499089717865], [0.1962481290102005], [0.6956225633621216], [0.14335781335830688], [-0.06439566612243652], [-0.18021363019943237], [-0.054397642612457275], [-0.4619080424308777], [0.4055696427822113], [0.27962690591812134], [-0.5141448378562927], [-0.42096662521362305], [0.6256062984466553], [-0.37430816888809204], [-0.33132314682006836]], "b1": [0.0, 0.0, 0.3786514103412628, -0.7221674919128418, 0.09094736725091934, 0.8576537370681763, 0.0, 0.0, 0.0, 1.1846195459365845, -0.20879396796226501, 0.0, 0.0, -0.011825152672827244, 0.0, 0.0], "W2": [[0.0027225911617279053, 0.18983474373817444, 0.41336789727211, -0.18240013718605042, 0.2007804811000824, -0.19718044996261597, -0.06138917803764343, -0.12958911061286926, -0.12484398484230042, -0.4296090304851532, -0.3490271270275116, 0.3468421995639801, 0.3684578835964203, 0.18269559741020203, 0.23875799775123596, -0.2323986440896988], [-0.025780469179153442, 0.19623693823814392, 0.03369263559579849, -0.6074578166007996, 0.07136324793100357, 0.401083379983902, -0.39895179867744446, -0.12483623623847961, -0.3789287507534027, 0.2639991343021393, -0.3698916733264923, 0.34108874201774597, -0.26812106370925903, 0.16135936975479126, -0.1342160403728485, 0.36499324440956116], [0.14257463812828064, -0.18008947372436523, 0.35641762614250183, -0.5778324604034424, -0.393827348947525, 0.8056795001029968, -0.263570100069046, -0.01627323031425476, 0.3025842607021332, 0.4566139876842499, 0.21970704197883606, -0.21923679113388062, 0.15798768401145935, -0.5030084848403931, 0.33370068669319153, -0.14506402611732483], [-0.2073986679315567, -0.35889649391174316, 0.1797211617231369, 0.4593379497528076, 0.20270542800426483, -0.39704400300979614, 0.3732830584049225, -0.3063697814941406, 0.3175797164440155, -0.1850675493478775, 0.2977258861064911, -0.2707940936088562, -0.2222711741924286, -0.1752738207578659, -0.23541268706321716, -0.03539720177650452], [0.07093545794487, -0.2856180667877197, -0.1195007860660553, 0.37393417954444885, -0.032085925340652466, -0.42951568961143494, 0.3786592185497284, 0.06391224265098572, 0.10423329472541809, -0.007706940174102783, 0.14500054717063904, 0.039341628551483154, 0.03364381194114685, -0.3499203324317932, -0.13348707556724548, -0.3816155195236206], [0.003396540880203247, 0.11320623755455017, 0.02002820558845997, 0.11572672426700592, -0.005094918888062239, 0.42318350076675415, -0.0019834041595458984, 0.27106973528862, -0.07390880584716797, -0.18350361287593842, -0.09491398930549622, -0.060689955949783325, 0.23715534806251526, 0.2811555862426758, -0.04390755295753479, 0.14753779768943787], [-0.3940480947494507, -0.29011958837509155, -0.02212396264076233, 0.255339115858078, -0.3506515622138977, -0.4268346130847931, 0.2926781475543976, 0.04957926273345947, 0.25725534558296204, -0.3673473596572876, 0.09449979662895203, 0.3963540494441986, -0.3343580961227417, -0.07587239146232605, -0.342684268951416, 0.4181382358074188], [-0.022124379873275757, 0.0018830597400665283, 0.12194328010082245, 0.5240871906280518, -0.39801761507987976, -0.43094855546951294, -0.3179985582828522, -0.24505843222141266, -0.20615866780281067, -0.23297451436519623, 0.37499183416366577, 0.01292884349822998, 0.012023955583572388, -0.20294255018234253, -0.10908496379852295, 0.13056108355522156], [0.11879357695579529, 0.20404520630836487, -0.16572046279907227, 0.1449335813522339, 0.12137463688850403, 0.07978656888008118, -0.29415494203567505, -0.09883362054824829, 0.08394333720207214, 0.2731185555458069, -0.04877723380923271, -0.40059465169906616, 0.4029903709888458, 0.3822925090789795, -0.42965972423553467, 0.01964583992958069], [0.02541375160217285, -0.3499251902103424, -0.02137753553688526, 0.4022998809814453, -0.19355754554271698, -0.45235371589660645, -0.30786943435668945, 0.19118043780326843, -0.21551164984703064, -0.5623782277107239, 0.40723878145217896, 0.006060183048248291, -0.21781985461711884, 0.37455931305885315, -0.062002331018447876, -0.27808982133865356], [0.028215527534484863, 0.25770387053489685, 0.18670712411403656, -0.4259430468082428, -0.005115911364555359, 0.8945462703704834, 0.3702852427959442, 0.2569825351238251, 0.04572060704231262, -0.02441404201090336, -0.06804883480072021, 0.2841321527957916, -0.14558589458465576, -0.6402272582054138, 0.3264928162097931, 0.4267444908618927], [-0.24531064927577972, 0.3835720121860504, 0.16226670145988464, -0.11394450068473816, 0.053048670291900635, -0.015474289655685425, 0.33776620030403137, -0.03666755557060242, -0.06950125098228455, -0.3659064769744873, -0.08370888233184814, 0.25855931639671326, 0.057923585176467896, 0.4006575047969818, 0.007971644401550293, -0.3471950590610504], [-0.3998015522956848, -0.22428658604621887, 0.2061450332403183, -0.13268886506557465, 0.2491515874862671, 0.8166562914848328, 0.12804529070854187, -0.30007338523864746, -0.15637004375457764, 0.47431984543800354, -0.19108781218528748, 0.33162859082221985, 0.05137836933135986, -0.3956833481788635, -0.10591194033622742, 0.34808632731437683], [0.36735162138938904, 0.3183262050151825, -0.24144241213798523, -0.2489166259765625, -0.24684159457683563, 0.7941295504570007, 0.4072605073451996, 0.013025254011154175, -0.32647430896759033, -0.11593519896268845, 0.5575068593025208, 0.01566949486732483, 0.1340005099773407, -0.6853724122047424, 0.08650955557823181, 0.2571868598461151], [-0.09131631255149841, -0.08977609872817993, -0.15830881893634796, 0.2629053592681885, 0.18760274350643158, -0.4070013165473938, 0.11684796214103699, -0.429512619972229, -0.268528014421463, 0.24691413342952728, -0.14726854860782623, 0.26559004187583923, -0.28075987100601196, 0.25861656665802, -0.41818663477897644, -0.08954474329948425], [0.21914830803871155, 0.2879165709018707, -0.26394495368003845, -0.32984206080436707, 0.1691901683807373, 0.042184554040431976, -0.20519524812698364, -0.3780844509601593, -0.004826903343200684, 0.33323872089385986, 0.30983003973960876, -0.1788569986820221, -0.1724168062210083, 0.057067230343818665, -0.31484460830688477, -0.3968038260936737]], "b2": [0.0, 0.5027430653572083, 0.4076739549636841, -0.2554803490638733, 0.0, 0.1749088615179062, 0.0, -0.24164630472660065, 0.07021674513816833, -0.43093863129615784, 0.597221851348877, 0.0, 0.2202627807855606, 0.5447701215744019, -0.19466280937194824, -0.07130637764930725], "W3": [[-0.47172480821609497, 1.2040079832077026, 1.2589000463485718, 0.358551561832428, 0.11061286926269531, -0.2626565396785736, 0.33092570304870605, 0.8805835247039795, -0.18485286831855774, 1.0813982486724854, -0.7373619675636292, 0.31201863288879395, -0.850340723991394, -0.9309349656105042, 0.13627851009368896, 0.11121345311403275]], "b3": [-0.16013234853744507]};
+const BOARD = [[0.0, 0.0264052898, 0.0], [0.3141592653589793, 0.291241884, 0.3090169943749474], [0.6283185307179586, 0.566359878, 0.5877852522924731], [0.9424777960769379, 0.819211185, 0.8090169943749475], [1.2566370614359172, 0.933441699, 0.9510565162951535], [1.5707963267948966, 0.995672047, 1.0], [1.8849555921538759, 0.931590855, 0.9510565162951536], [2.199114857512855, 0.81046021, 0.8090169943749475], [2.5132741228718345, 0.583569944, 0.5877852522924732], [2.827433388230814, 0.289292037, 0.3090169943749475], [3.141592653589793, -0.00498555601, 1.2246467991473532e-16], [3.455751918948772, -0.29926312, -0.3090169943749469], [3.7699111843077517, -0.579042077, -0.587785252292473], [4.084070449666731, -0.838629901, -0.8090169943749473], [4.39822971502571, -0.947141051, -0.9510565162951535], [4.71238898038469, -1.00565577, -1.0], [5.026548245743669, -0.950061381, -0.9510565162951536], [5.340707511102648, -0.809268415, -0.8090169943749476], [5.654866776461628, -0.573762774, -0.5877852522924734], [5.969026041820607, -0.306565702, -0.3090169943749477], [6.283185307179586, -0.0393680483, -2.4492935982947064e-16]];  // [x, y_model, y_true]
+const C = {acc:'#4fc3f7', ok:'#7bd88f', warn:'#ffb454', mut:'#8a9bb0', line:'#2b3744', bad:'#ff6b6b'};
+
+// ---- network (same math as the FULLY_CONNECTED kernel) ----
+function fc(inp, Wm, b, relu){
+  const out = new Array(Wm.length);
+  for(let o=0;o<Wm.length;o++){ let a=b[o]; for(let i=0;i<inp.length;i++) a+=inp[i]*Wm[o][i]; out[o]=relu?Math.max(a,0):a; }
+  return out;
+}
+function run(x){ const h1=fc([x],W.W1,W.b1,true), h2=fc(h1,W.W2,W.b2,true), y=fc(h2,W.W3,W.b3,false)[0]; return {h1,h2,y}; }
+
+// ---- helpers ----
+function ctx(id){ const c=document.getElementById(id); return [c, c.getContext('2d')]; }
+function axes(g,w,h,pad,xmax){
+  g.strokeStyle=C.line; g.fillStyle=C.mut; g.font='11px sans-serif'; g.lineWidth=1;
+  g.beginPath(); g.moveTo(pad,h/2); g.lineTo(w-pad/2,h/2); g.moveTo(pad,pad/2); g.lineTo(pad,h-pad/2); g.stroke();
+  g.fillText('0',pad-12,h/2+12); g.fillText('2π',w-pad-6,h/2+14); g.fillText('+1',pad-22,pad/2+10); g.fillText('-1',pad-20,h-pad/2);
+}
+const sx=(x,w,p)=>p+(x/(2*Math.PI))*(w-1.5*p), sy=(y,h,p)=>h/2-(y)*(h/2-p);
+
+// ---- 1. training scatter + curve ----
+(function(){
+  const [c,g]=ctx('cTrain'), w=c.width,h=c.height,p=34; axes(g,w,h,p);
+  let seed=7; const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647;};
+  g.fillStyle='rgba(138,155,176,.55)';
+  for(let i=0;i<1000;i++){ const x=rnd()*2*Math.PI; g.fillRect(sx(x,w,p)-1,sy(Math.sin(x),h,p)-1,2,2); }
+  g.strokeStyle=C.warn; g.lineWidth=2; g.beginPath();
+  for(let i=0;i<=200;i++){ const x=i/200*2*Math.PI, y=run(x).y; i?g.lineTo(sx(x,w,p),sy(y,h,p)):g.moveTo(sx(x,w,p),sy(y,h,p)); } g.stroke();
+})();
+
+// ---- 1b. architecture ----
+(function(){
+  const [c,g]=ctx('cArch'), w=c.width,h=c.height, cols=[1,16,16,1], names=['input\n1','Dense 16\nReLU','Dense 16\nReLU','Dense 1\noutput'];
+  const xs=cols.map((_,i)=>110+i*260), pos=cols.map(n=>Array.from({length:n},(_,k)=>h/2+(k-(n-1)/2)*13));
+  g.lineWidth=.4;
+  for(let l=0;l<3;l++) for(const a of pos[l]) for(const b of pos[l+1]){ g.strokeStyle='rgba(79,195,247,.22)'; g.beginPath(); g.moveTo(xs[l],a); g.lineTo(xs[l+1],b); g.stroke(); }
+  cols.forEach((n,l)=>{ pos[l].forEach(y=>{ g.fillStyle=l==0?C.ok:(l==3?C.warn:C.acc); g.beginPath(); g.arc(xs[l],y,4.5,0,7); g.fill(); });
+    g.fillStyle=C.tx||'#d7e0ea'; g.font='12px sans-serif'; g.textAlign='center'; names[l].split('\n').forEach((t,i)=>g.fillText(t,xs[l],20+i*14)); });
+  g.fillStyle=C.mut; g.fillText('16 weights',(xs[0]+xs[1])/2,h-8); g.fillText('256 weights',(xs[1]+xs[2])/2,h-8); g.fillText('16 weights',(xs[2]+xs[3])/2,h-8);
+})();
+
+// ---- 5. interpreter walkthrough ----
+const STEPS=[
+ {t:'① GetModel(g_model)',
+  d:`<p>A cast, nothing more. The pointer to <code>g_model</code> in Flash is reinterpreted as a <code>tflite::Model*</code>. <b>No copy, no parse, no RAM.</b> FlatBuffers store offsets, so every later access like <code>model->subgraphs()</code> is just "base address + offset" and reads straight from Flash.</p><p class="note">It also checks the schema version so a model built with a newer converter is rejected early.</p>`},
+ {t:'② Op resolver',
+  d:`<p>The model names its operations by ID (<code>BuiltinOperator_FULLY_CONNECTED</code>). The resolver is a small table that maps that ID to <b>function pointers</b> in your firmware: <code>Init</code>, <code>Prepare</code>, <code>Eval</code>.</p><p><code>AddFullyConnected()</code> fills one slot. Only registered ops are linked into the binary, so the image stays small. If the model needs an op that isn't registered, <code>AllocateTensors()</code> fails with “Didn't find op for builtin opcode”.</p>`},
+ {t:'③ Create the interpreter',
+  d:`<p>The interpreter object lives on the <b>stack</b>. It is handed the model, the resolver and the <b>tensor arena</b>: one fixed block of RAM (3000 B here). That arena is the <i>only</i> memory TFLM will ever use for tensors. There is no <code>malloc</code>, so memory use is known at build time.</p>`},
+ {t:'④ AllocateTensors()',
+  d:`<p>Walks the graph and for each op calls <code>Prepare</code>, which checks shapes and types and requests scratch space. Then the <b>memory planner</b> decides where each tensor goes in the arena, reusing space once a tensor is no longer needed.</p><p>Here: input (4 B), layer‑1 output (64 B), layer‑2 output (64 B), final output (4 B). The firmware prints the real planned size as <code>Arena used: N bytes</code>. If 3000 B is too small, this call fails (fast LED blink).</p><p class="note">Big picture shown at left is illustrative; the exact offsets are decided by the planner.</p>`},
+];
+let step=0;
+function drawInterp(){
+  const [c,g]=ctx('cInterp'); g.clearRect(0,0,c.width,c.height); g.font='12px sans-serif';
+  const box=(x,y,w,h,col,t,t2)=>{g.fillStyle=col;g.fillRect(x,y,w,h);g.fillStyle='#0b0f14';g.textAlign='left';g.fillText(t,x+8,y+18); if(t2){g.fillText(t2,x+8,y+34);}};
+  const arrow=(x1,y1,x2,y2)=>{g.strokeStyle=C.acc;g.lineWidth=2;g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.stroke();g.fillStyle=C.acc;g.beginPath();g.arc(x2,y2,3.5,0,7);g.fill();};
+  g.fillStyle=C.mut; g.fillText('FLASH',12,16); g.fillText('RAM',300,16);
+  box(12,24,240,58,step>=0?'#e3c27a':'#555','g_model[]  (3164 B)',"“TFL3” … ops … weights");
+  box(12,100,240,50,step>=1?'#c9a7c4':'#444','kernel code',step>=1?'FullyConnected Init/Prepare/Eval':'(not referenced yet)');
+  box(300,24,250,50,step>=2?'#a3be8c':'#444','MicroInterpreter object',step>=2?'on stack':'not created yet');
+  const ay=100, ah=270; g.strokeStyle=C.line; g.strokeRect(300,ay,250,ah); g.fillStyle=C.mut; g.fillText('tensor_arena[3000]',308,ay+16);
+  if(step>=3){ const items=[['input  4 B',4,C.ok],['L1 out 64 B',64,C.acc],['L2 out 64 B',64,C.warn],['output 4 B',4,'#bf616a']]; let y=ay+30;
+    items.forEach(([t,s,col],i)=>{ const hh=Math.max(14,s*1.2); g.fillStyle=col; g.fillRect(310,y,230,hh); g.fillStyle='#0b0f14'; g.fillText(t,318,y+11); y+=hh+6; });
+    g.fillStyle=C.mut; g.fillText('…free space…',318,y+14); }
+  else { g.fillStyle=C.mut; g.fillText(step>=2?'(allocated, still empty)':'(empty)',308,ay+40); }
+  if(step>=0) arrow(132,82,132,100);
+  if(step>=1) arrow(252,60,300,45);
+  if(step>=2) arrow(252,125,300,60);
+  if(step>=3) arrow(425,74,425,ay+28);
+  document.getElementById('interpText').innerHTML='<h3 style="margin-top:0">'+STEPS[step].t+'</h3>'+STEPS[step].d;
+  [...document.querySelectorAll('#btnsI button')].forEach((b,i)=>b.className=i===step?'on':'');
+}
+(function(){ const b=document.getElementById('btnsI'); STEPS.forEach((s,i)=>{const e=document.createElement('button'); e.textContent=s.t.split(' ')[0]+' '+s.t.split(' ').slice(1).join(' ').slice(0,18); e.onclick=()=>{step=i;drawInterp();}; b.appendChild(e);}); drawInterp(); })();
+
+// ---- 6. live network ----
+function drawLayers(x){
+  const [c,g]=ctx('cLayers'); const w=c.width,h=c.height; g.clearRect(0,0,w,h);
+  const r=run(x); const rows=[['input',[x]],['Layer 1 output (16, ReLU)',r.h1],['Layer 2 output (16, ReLU)',r.h2],['Layer 3 output (1)',[r.y]]];
+  const mx=Math.max(1,...r.h1.map(Math.abs),...r.h2.map(Math.abs));
+  rows.forEach(([name,vals],ri)=>{ const y0=28+ri*105; g.fillStyle=C.mut; g.font='12px sans-serif'; g.textAlign='left'; g.fillText(name,8,y0-8);
+    const n=vals.length, bw=(w-24)/(n===1?6:n)-3;
+    vals.forEach((v,i)=>{ const bx=12+(n===1?0:i*(bw+3)); const hh=Math.min(70,Math.abs(v)/ (ri===0?6.3:mx)*60+ (v!==0?1:0));
+      g.fillStyle=(v===0&&ri>0&&ri<3)?'#3a4452':(ri===0?C.ok:(ri===3?C.warn:C.acc));
+      g.fillRect(bx, y0+ (v<0?0:70-hh), (n===1?60:bw), (v<0?hh:hh)); if(n===1){g.fillStyle='#d7e0ea';g.fillText(v.toFixed(4),bx+68,y0+40);} });
+  });
+  const dead1=r.h1.filter(v=>v===0).length, dead2=r.h2.filter(v=>v===0).length;
+  document.getElementById('mac').textContent=`active neurons L1: ${16-dead1}/16\nactive neurons L2: ${16-dead2}/16\nMACs this inference: 288`;
+  document.getElementById('xv').textContent=x.toFixed(2);
+  document.getElementById('yv').textContent=r.y.toFixed(4);
+  const t=Math.sin(x); document.getElementById('tv').textContent=t.toFixed(4);
+  document.getElementById('ev').textContent=Math.abs(r.y-t).toFixed(4);
+  drawOut(x,r.y);
+}
+function drawOut(xc,yc){
+  const [c,g]=ctx('cOut'),w=c.width,h=c.height,p=34; g.clearRect(0,0,w,h); axes(g,w,h,p);
+  [[Math.sin,C.acc,1.5],[x=>run(x).y,C.warn,2]].forEach(([f,col,lw])=>{ g.strokeStyle=col; g.lineWidth=lw; g.beginPath(); for(let i=0;i<=240;i++){const x=i/240*2*Math.PI,y=f(x); i?g.lineTo(sx(x,w,p),sy(y,h,p)):g.moveTo(sx(x,w,p),sy(y,h,p));} g.stroke(); });
+  g.fillStyle='#fff'; g.beginPath(); g.arc(sx(xc,w,p),sy(yc,h,p),5,0,7); g.fill();
+}
+document.getElementById('xs').oninput=e=>drawLayers(parseFloat(e.target.value)); drawLayers(1.5708);
+
+// ---- 7. board data ----
+(function(){
+  const [c,g]=ctx('cBoard'),w=c.width,h=c.height,p=34; axes(g,w,h,p);
+  g.strokeStyle=C.acc; g.lineWidth=1.5; g.beginPath(); for(let i=0;i<=200;i++){const x=i/200*2*Math.PI; i?g.lineTo(sx(x,w,p),sy(Math.sin(x),h,p)):g.moveTo(sx(x,w,p),sy(Math.sin(x),h,p));} g.stroke();
+  g.fillStyle=C.warn; BOARD.forEach(([x,y])=>{g.beginPath();g.arc(sx(x,w,p),sy(y,h,p),4,0,7);g.fill();});
+  const t=document.getElementById('tBoard'); let s='<tr><th>x</th><th>board y</th><th>sin(x)</th><th>|err|</th></tr>';
+  BOARD.forEach(([x,y,tr])=>{ s+=`<tr><td>${x.toFixed(3)}</td><td>${y.toFixed(4)}</td><td>${tr.toFixed(4)}</td><td>${Math.abs(y-tr).toFixed(4)}</td></tr>`; }); t.innerHTML=s;
+})();
+
+document.querySelectorAll('.step').forEach(e=>e.onclick=()=>document.getElementById(e.dataset.go).scrollIntoView({behavior:'smooth'}));
+</script>
+</body>
+</html>

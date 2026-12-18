@@ -1,0 +1,182 @@
+project:
+  device: ""
+  language-CPP: c++17
+
+  add-path:
+    - ./tflm
+
+  define:
+    - TF_LITE_STATIC_MEMORY
+    - TF_LITE_DISABLE_X86_NEON
+    - TFLM_REMOVE_VIRTUAL_DELETE
+    - TFLITE_SINGLE_ROUNDING: 1
+
+  misc:
+    - CPP:
+        - -fno-exceptions
+        - -fno-rtti
+        - -fno-threadsafe-statics
+
+  groups:
+    - group: App
+      files:
+        - file: ./main.cpp
+        - file: ./platform.cc
+        - file: ./model_data.cc
+    - group: TFLM
+      files:
+        - file: ./tflm/tensorflow/lite/micro/arena_allocator/non_persistent_arena_buffer_allocator.cc
+        - file: ./tflm/tensorflow/lite/micro/arena_allocator/persistent_arena_buffer_allocator.cc
+        - file: ./tflm/tensorflow/lite/micro/arena_allocator/recording_single_arena_buffer_allocator.cc
+        - file: ./tflm/tensorflow/lite/micro/arena_allocator/single_arena_buffer_allocator.cc
+        - file: ./tflm/tensorflow/lite/micro/flatbuffer_conversions.cc
+        - file: ./tflm/tensorflow/lite/micro/flatbuffer_utils.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/activations.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/activations_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/add.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/add_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/add_n.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/arg_min_max.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/assign_variable.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/basic_classifier.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/batch_matmul.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/batch_matmul_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/batch_to_space_nd.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/broadcast_args.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/broadcast_to.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/call_once.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/cast.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/ceil.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/circular_buffer.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/circular_buffer_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/comparisons.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/comparisons_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/concatenation.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/conv.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/conv_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/cumsum.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/decode.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/decode_state.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/decode_state_huffman.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/decode_state_lut.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/decode_state_prune.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/depth_to_space.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/depthwise_conv.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/depthwise_conv_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/dequantize.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/dequantize_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/detection_postprocess.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/div.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/dynamic_update_slice.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/elementwise.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/elu.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/embedding_lookup.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/ethosu.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/exp.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/expand_dims.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/fill.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/floor.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/floor_div.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/floor_mod.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/fully_connected.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/fully_connected_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/gather.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/gather_nd.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/hard_swish.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/hard_swish_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/if.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/internal/common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/internal/portable_tensor_utils.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/internal/quantization_util.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/internal/tensor_ctypes.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/kernel_util.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/l2_pool_2d.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/l2norm.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/leaky_relu.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/leaky_relu_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/log_softmax.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/logical.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/logical_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/logistic.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/logistic_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/lstm_eval.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/lstm_eval_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/maximum_minimum.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/mirror_pad.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/mul.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/mul_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/neg.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/neg_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/pack.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/pad.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/pad_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/pooling.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/pooling_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/prelu.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/prelu_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/quantize.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/quantize_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/read_variable.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/reduce.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/reduce_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/reshape.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/reshape_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/resize_bilinear.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/resize_nearest_neighbor.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/reverse.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/round.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/select.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/shape.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/slice.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/softmax.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/softmax_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/space_to_batch_nd.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/space_to_depth.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/split.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/split_v.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/squared_difference.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/squared_difference_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/squeeze.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/strided_slice.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/strided_slice_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/sub.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/sub_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/svdf.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/svdf_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/tanh.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/tanh_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/transpose.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/transpose_common.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/transpose_conv.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/unidirectional_sequence_lstm.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/unpack.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/var_handle.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/while.cc
+        - file: ./tflm/tensorflow/lite/micro/kernels/zeros_like.cc
+        - file: ./tflm/tensorflow/lite/micro/memory_helpers.cc
+        - file: ./tflm/tensorflow/lite/micro/memory_planner/greedy_memory_planner.cc
+        - file: ./tflm/tensorflow/lite/micro/memory_planner/linear_memory_planner.cc
+        - file: ./tflm/tensorflow/lite/micro/memory_planner/non_persistent_buffer_planner_shim.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_allocation_info.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_allocator.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_common.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_context.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_interpreter.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_interpreter_context.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_interpreter_graph.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_log.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_op_resolver.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_profiler.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_resource_variable.cc
+        - file: ./tflm/tensorflow/lite/micro/micro_utils.cc
+        - file: ./tflm/tensorflow/lite/micro/recording_micro_allocator.cc
+
+  components:
+    - component: ARM::CMSIS:CORE
+    - component: Device:Startup
+
+  output:
+    type:
+      - elf
+      - hex
+      - map
